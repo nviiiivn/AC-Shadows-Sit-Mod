@@ -4,10 +4,6 @@ Naoe can kneel, pray and sit cross-legged during normal play, with the world
 still moving around her: wind, water, animals, people. It is not photo mode and
 nothing is paused.
 
-![Pose menu](images/02-pose-menu.png)
-
-![Kneeling in the hideout at night](images/01-kneel-hideout-night.png)
-
 ## Pick one edition
 
 All three do the same thing and use the same file names, so install only one.
