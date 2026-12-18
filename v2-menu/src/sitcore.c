@@ -105,12 +105,60 @@ static void poses(void) {
         if (m.State == MEM_COMMIT && (m.Protect & PAGE_READWRITE) && !(m.Protect & PAGE_GUARD) && m.RegionSize < (1ULL << 31))
             for (u64 p = b; p + 0x38 <= e; p += 8) if (*(u64 *)p == 0x148e8b598ULL && (*(u64 *)(p + 8) >> 28) == 4) {
                 u64 h = *(u64 *)(p + 0x30), o = deref_handle(h);
-                L("pose data %llx id %llx anim handle %llx -> %llx vtbl %llx flags70 %x", p, *(u64 *)(p + 8), h, o, rq(o), o && ok(o + 0x70, 4) ? *(uint32_t *)(o + 0x70) : 0);
+                L("pose data %llx id %llx asset %llx flags70 %x", p, *(u64 *)(p + 8), rq(h - 8), o && ok(o + 0x70, 4) ? *(uint32_t *)(o + 0x70) : 0);
                 n++;
             }
         a = e;
     }
     L("poses: %d", n);
+}
+/* list every animation currently loaded in memory (asset id, flags, object address) into loaded-anims.txt */
+static void loaded(void) {
+    static unsigned char buf[1 << 16]; char path[MAX_PATH]; snprintf(path, sizeof path, "%s\\loaded-anims.txt", DIR);
+    FILE *out = fopen(path, "w"); if (!out) { L("loaded: cannot write"); return; }
+    MEMORY_BASIC_INFORMATION m; u64 a = 0x10000; HANDLE me = GetCurrentProcess(); int n = 0;
+    while (VirtualQuery((void *)a, &m, sizeof m) && a < 0x7ff000000000ULL) {
+        u64 b = (u64)m.BaseAddress, e = b + m.RegionSize;
+        if (m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && (m.Protect & PAGE_READWRITE) && !(m.Protect & PAGE_GUARD) && m.RegionSize < (1ULL << 31))
+            for (u64 c = b; c < e; c += sizeof buf - 0x40) {
+                SIZE_T want = (SIZE_T)((e - c) < sizeof buf ? (e - c) : sizeof buf), got = 0;
+                if (!ReadProcessMemory(me, (void *)c, buf, want, &got) || got < 24) continue;
+                for (SIZE_T o = 0; o + 24 <= got; o += 8) {
+                    u64 id = *(u64 *)(buf + o), ptr = *(u64 *)(buf + o + 8), fl = *(u64 *)(buf + o + 16);
+                    if (id < 0x1000000000ULL || id > 0x40000000000ULL || ptr < 0x10000 || !(fl & 0x80000000ULL)) continue;
+                    unsigned char ob[0x80]; SIZE_T g2 = 0;
+                    if (!ReadProcessMemory(me, (void *)ptr, ob, sizeof ob, &g2) || g2 != sizeof ob || *(u64 *)ob != VT_ANIM) continue;
+                    fprintf(out, "%llx\t%x\t%llx\t%f\t%f\t%f\t%f\n", id, *(uint32_t *)(ob + 0x70), c + o + 8, *(float *)(ob + 0x60), *(float *)(ob + 0x64), *(float *)(ob + 0x68), *(float *)(ob + 0x6c)); n++;
+                }
+            }
+        a = e;
+    }
+    fclose(out); L("loaded: %d animations written", n);
+}
+static void adump(u64 id) {
+    u64 h = find_handle(id), o = h ? deref_handle(h) : 0; if (!o) { L("adump: %llx not loaded", id); return; }
+    for (int i = 0; i < 0x100; i += 16) if (ok(o + i, 16)) L("  +%02x: %016llx %016llx | %g %g %g %g", i, *(u64 *)(o + i), *(u64 *)(o + i + 8), *(float *)(o + i), *(float *)(o + i + 4), *(float *)(o + i + 8), *(float *)(o + i + 12));
+}
+/* research: find a running clock inside the pose setup (snapshot memory reachable from mgr+0x708, later list floats that advanced) */
+#define SN_MAX 600
+#define SN_SZ 0x300
+static u64 sn_addr[SN_MAX]; static unsigned char (*sn_buf)[SN_SZ]; static int sn_n; static DWORD sn_t;
+static void sn_add(u64 a, int depth) {
+    if (sn_n >= SN_MAX || a < 0x10000 || (a & 7) || !ok(a, SN_SZ)) return;
+    for (int i = 0; i < sn_n; i++) if (a >= sn_addr[i] && a < sn_addr[i] + SN_SZ) return;
+    int me = sn_n++; sn_addr[me] = a; memcpy(sn_buf[me], (void *)a, SN_SZ);
+    if (depth > 0) for (int o = 0; o < SN_SZ; o += 8) { u64 q = *(u64 *)(sn_buf[me] + o); if (q > 0x1000000 && q < 0x7ff000000000ULL && (q < 0x140000000ULL || q > 0x150000000ULL)) sn_add(q, depth - 1); }
+}
+static void snap(u64 root, int depth) {
+    if (!sn_buf) sn_buf = VirtualAlloc(NULL, SN_MAX * SN_SZ, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    sn_n = 0; sn_t = GetTickCount(); sn_add(root, depth); L("snap: %d blocks from %llx", sn_n, root);
+}
+static void sdiff(void) {
+    float dt = (GetTickCount() - sn_t) / 1000.0f; int n = 0;
+    for (int i = 0; i < sn_n; i++) { if (!ok(sn_addr[i], SN_SZ)) continue;
+        for (int o = 0; o < SN_SZ; o += 4) { float a = *(float *)(sn_buf[i] + o), b = *(float *)(sn_addr[i] + o), d = b - a;
+            if (a == a && b == b && a > -1e6f && a < 1e7f && d != 0 && n < 120) { L("  %llx (+%x of block %d %llx): %g -> %g (d %g, dt %g)", sn_addr[i] + o, o, i, sn_addr[i], a, b, d, dt); n++; } } }
+    L("sdiff: %d changed floats in %g s", n, dt);
 }
 /* ---- run code inside the game's own frame update (pose service vtable slot 23), on a game thread ---- */
 #define SVC_VTBL 0x148be7610ULL
@@ -134,34 +182,105 @@ static void participants(int on) {
         ((f6)rq(v + (on ? 27 : 28) * 8))(p, 0, 0, 0, 0, 0);
     }
 }
-static volatile LONG want_sit = -1, want_stand;   /* set by the input thread */
+static volatile LONG want_sit = -1, want_stand, menu_dirty; static int want_tries;   /* set by the input thread */
 static int state = S_IDLE, start_frames, sit_frames, cooldown, pins;
-enum { P_KNEEL, P_UP, P_DOWN, P_LEFT, P_RIGHT, P_TEST, P_COUNT };
-static u64 pose_id[P_COUNT] = { 0x231caffa03fULL /* Y: photo mode "Knee Down" */, 0x211afb1bcf8ULL /* up: RED_Naoe_1PP_STD_Praying_Loop_01 */,
-    0x231caffa03fULL /* down: kneel */, 0x200d163c05dULL /* left: ..._SOG_CrossLegged_Idle_01 */, 0x200d163c05aULL /* right: ..._SOG_CrossLegged_Idle_02 */, 0 };
-/* used when the first choice is not in memory where she is (the game only keeps nearby animations loaded) */
-static const u64 pose_alt[P_COUNT] = { 0, 0x1fdf4e17e4eULL /* RED_Naoe_Meditate_Loop_01 */, 0, 0x1fdf4e17e4eULL, 0, 0 };
-static const char *pose_name[P_COUNT] = { "kneel", "pray", "kneel", "cross-legged", "cross-legged 2", "test" };
-static u64 pose_h[P_COUNT];        /* handle addresses, found by the input thread */
-static u64 pose_slot; static int cur;   /* pose_slot holds the handle given to the pose function */
+/* POSE TABLE - one line per menu entry: label, animation asset id, stand-in id used when the first is not in memory where she is.
+   The game only keeps nearby animations loaded; an entry whose animation is not loaded is shown dimmed. The last entry is the test slot ("x anim"). */
+typedef struct { const char *name; u64 id, alt; int tr; } POSE;   /* tr = 1: she kneels down / gets up with the kneel transition clips */
+static POSE pose_tab[] = {
+    { "Kneel", 0x231caffa03fULL, 0, 1 },
+    { "Kneel, head bowed", 0x1fecf491374ULL, 0, 1 },
+    { "Meditate", 0x1fdf4e17e4eULL, 0, 1 },
+    { "Pray, kneeling", 0x211afb1bcf8ULL, 0, 1 },
+    { "Sit cross-legged", 0x200d163c05dULL, 0, 0 },
+    { "Sit cross-legged 2", 0x200d163c05aULL, 0, 0 },
+    { "Sit, hands on knees", 0xfcd87ae68dULL, 0, 0 },
+    { "Sit, head in hand", 0xfcd87ae694ULL, 0, 0 },
+    { "Sit, relaxed", 0xfcd87ae683ULL, 0, 0 },
+    { "Sit, leaning back", 0x78b357497cULL, 0, 0 },
+    { "Sit, knee up", 0x230004f1cf2ULL, 0, 0 },
+    { "Sit, reclined", 0x230004f1cf3ULL, 0, 0 },
+    { "Sit to the side", 0x12345bcf5caULL, 0, 0 },
+    { "Kneel upright", 0x2199b0ea737ULL, 0, 0 },
+    { "Kneel, hand on ground", 0x210a2f0ad64ULL, 0, 0 },
+    { "Warm hands", 0x118a69f1fc7ULL, 0, 0 },
+    { "Deep bow on the ground", 0x1f0e5717b0eULL, 0, 0 },
+    { "Crouch on one knee", 0x230004f1cf4ULL, 0, 0 },
+    { "Squat", 0x2119e48ffcdULL, 0, 0 },
+    { "Crouch low", 0x164a4a23575ULL, 0, 0 },
+    { "Lie on back", 0x2199b0ea84bULL, 0, 0 },
+    { "Pray, standing", 0x1f7688737d5ULL, 0, 0 },
+    { "Hands together", 0x1c979b54e7eULL, 0, 0 },
+    { "Bow deeply", 0x1f0e5717b47ULL, 0, 0 },
+    { "Head bowed", 0x149c2a04cb6ULL, 0, 0 },
+    { "Hands on hips", 0x1c0d785075fULL, 0, 0 },
+    { "Arms crossed", 0x22fce667576ULL, 0, 0 },
+    { "Hand sign", 0x22fce667577ULL, 0, 0 },
+    { "Stand 3", 0x22fce66757fULL, 0, 0 },
+    { "Stand 4", 0x22fce667580ULL, 0, 0 },
+    { "Hands behind back", 0x231caff8139ULL, 0, 0 },
+    { "Stand relaxed", 0x231caff813aULL, 0, 0 },
+    { "Fighting stance 1", 0x230004e5f3eULL, 0, 0 },
+    { "Fighting stance 2", 0x230004e5f3fULL, 0, 0 },
+    { "Fighting stance 3", 0x230004f1cf0ULL, 0, 0 },
+    { "Fighting stance 4", 0x230004f1cf1ULL, 0, 0 },
+    { "test", 0, 0, 0 },
+};
+#define P_COUNT ((int)(sizeof pose_tab / sizeof pose_tab[0]))
+#define P_TEST (P_COUNT - 1)
+#define P_MAX 96
+static u64 pose_h[P_MAX];          /* handle addresses, found by the input thread */
+static unsigned char pose_missing[P_MAX];
+/* kneel transition clips (boat-passenger kneel down / get up). They play once from the start when set, then would loop,
+   so the real pose is set just before the clip ends. Clip length is the float at animation object +0x30. */
+static const u64 tr_id[2] = { 0x2026920784fULL /* ..._KNE_Idle_Seiza_Intro */, 0x200d1633e6fULL /* ..._KNE_Idle_Seiza_Outro */ };
+static u64 tr_h[2]; static int trans_on = 1, phase; static volatile LONG force_stop; static DWORD phase_end;   /* phase: 0 holding a pose, 1 kneeling down, 2 getting up */
+static int handle_ok(u64 h, u64 id);
+static DWORD tr_ms(int i) {
+    if (!trans_on || !handle_ok(tr_h[i], tr_id[i])) return 0;
+    u64 o = deref_handle(tr_h[i]); float d = o && ok(o + 0x30, 4) ? *(float *)(o + 0x30) : 0;
+    return d > 0.5f && d < 20.0f ? (DWORD)(d * 1000.0f) : 0;
+}
+static u64 pose_slot; static int cur; static u64 pose_arg3;   /* pose_slot holds the handle given to the pose function */
+static void do_stop(u64 m) {
+    participants(0);
+    /* the service caches which player link it registered (+0x788) but Stop only clears the registration (+0x778);
+       clear the cache too, or the next start skips re-registering and runs with a null link (second stand-up crash) */
+    if (ok(m + 0x788, 8)) *(u64 *)(m + 0x788) = 0;
+    state = S_IDLE; phase = 0; cooldown = 120; L("stand up after %d frames (pool slots saved: %d)", sit_frames, pins); want_stand = 0;
+}
 static void sit_step(u64 m) {
+    DWORD now = GetTickCount();
     if (state == S_SITTING) sit_frames++;
     if (state == S_IDLE && cooldown > 0) cooldown--;
+    /* kneel-down clip finished: set the real pose */
+    if (state == S_SITTING && phase == 1 && (LONG)(now - phase_end) >= 0) { phase = 0; pose_slot = pose_h[cur]; ((f6)FN_POSE)(m, (u64)&pose_slot, pose_arg3, 0, 0, 0); L("%s: pose applied after kneeling down", pose_tab[cur].name); }
+    /* get-up clip finished: bring the real Naoe back */
+    if (state == S_SITTING && phase == 2 && ((LONG)(now - phase_end) >= 0 || force_stop)) do_stop(m);
     /* stand only once she has been sitting a moment (stopping a half-built copy crashed the game) */
-    if (want_stand && state == S_SITTING && sit_frames > 45) { participants(0);
-        /* the service caches which player link it registered (+0x788) but Stop only clears the registration (+0x778);
-           clear the cache too, or the next start skips re-registering and runs with a null link (second stand-up crash) */
-        if (ok(m + 0x788, 8)) *(u64 *)(m + 0x788) = 0;
-        state = S_IDLE; cooldown = 120; L("stand up after %d frames (pool slots saved: %d)", sit_frames, pins); want_stand = 0; }
-    else if (want_stand && state == S_IDLE) want_stand = 0;
+    if (want_stand && state == S_SITTING && sit_frames > 45 && phase != 2) {
+        DWORD d = (phase == 0 && pose_tab[cur].tr) ? tr_ms(1) : 0;
+        if (d > 3400) d = 3400;   /* she is on her feet by then; the rest of the clip is boat-passenger gesturing */
+        if (force_stop) d = 0;
+        if (d) { pose_slot = tr_h[1]; ((f6)FN_POSE)(m, (u64)&pose_slot, pose_arg3, 0, 0, 0); phase = 2; phase_end = now + d - 200; want_stand = 0; L("%s: getting up (%lu ms)", pose_tab[cur].name, d); }
+        else do_stop(m);
+    }
+    else if (want_stand && (state == S_IDLE || phase == 2)) want_stand = 0;
     LONG w = InterlockedExchange(&want_sit, -1);
     /* start only when the previous copy is fully gone (no copy handle, no pose setup) and the cooldown is over */
-    if (w >= 0 && w < P_COUNT && state == S_IDLE && pose_h[w] && cooldown == 0 && !rq(m + 0x708) && !deref_handle(rq(m + 0x2c0))) { cur = (int)w; pose_slot = pose_h[w]; participants(1); state = S_STARTING; start_frames = 0; L("%s: copy starting", pose_name[cur]); }
-    if (w >= 0 && w < P_COUNT && state == S_SITTING && pose_h[w]) { cur = (int)w; pose_slot = pose_h[w]; ((f6)FN_POSE)(m, (u64)&pose_slot, 0, 0, 0, 0); L("switched to %s", pose_name[cur]); }
+    if (w >= 0 && w < P_COUNT && state == S_IDLE && pose_h[w]) {
+        if (cooldown == 0 && !rq(m + 0x708) && !deref_handle(rq(m + 0x2c0))) { cur = (int)w; pose_slot = pose_h[w]; participants(1); state = S_STARTING; start_frames = 0; L("%s: copy starting", pose_tab[cur].name); }
+        else if (want_tries++ < 900) InterlockedCompareExchange(&want_sit, w, -1);   /* asked right after standing up: wait for the cooldown, then sit */
+    }
+    if (w >= 0 && w < P_COUNT && state == S_SITTING && phase != 2 && pose_h[w]) { cur = (int)w; phase = 0; pose_slot = pose_h[w]; ((f6)FN_POSE)(m, (u64)&pose_slot, pose_arg3, 0, 0, 0); L("switched to %s", pose_tab[cur].name); }
     if (state == S_STARTING) {
         /* wait until the copy exists (handle at +0x2c0 resolves), its pose setup is built (+0x708), and 60 more frames have passed */
         start_frames++;
-        if (rq(m + 0x708) && deref_handle(rq(m + 0x2c0)) && start_frames > 60) { ((f6)FN_POSE)(m, (u64)&pose_slot, 0, 0, 0, 0); state = S_SITTING; sit_frames = 0; L("%s: pose applied after %d frames", pose_name[cur], start_frames); }
+        if (rq(m + 0x708) && deref_handle(rq(m + 0x2c0)) && start_frames > 60) {
+            DWORD d = pose_tab[cur].tr ? tr_ms(0) : 0;
+            if (d) { pose_slot = tr_h[0]; phase = 1; phase_end = now + d - 200; } else phase = 0;
+            ((f6)FN_POSE)(m, (u64)&pose_slot, pose_arg3, 0, 0, 0); state = S_SITTING; sit_frames = 0;
+            L("%s: %s after %d frames", pose_tab[cur].name, d ? "kneeling down" : "pose applied", start_frames); }
         /* never shut down a half-built copy (that crashed the game on the Deck); keep waiting - it finishes, then she can stand */
         else if (start_frames == 600) L("sit: copy is slow to build (10 s) - still waiting");
     }
@@ -183,7 +302,7 @@ static u64 upd_hook(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f) {
     return ((f6)orig_update)(a, b, c, d, e, f);
 }
 /* crash logger: record access violations (first 12) with where they happened */
-static void iat_hook(int on);
+static void iat_hook(int on); static volatile LONG resolving;
 static HANDLE menu_thread; static volatile LONG menu_quit, menu_open, menu_open_fwd; static DWORD WINAPI menu_main(LPVOID u);
 static PVOID veh; static volatile LONG veh_n;
 static volatile LONG guard_n;
@@ -214,6 +333,10 @@ static void hook(int on) {
     if (!on && !orig_update) { L("hook: already off"); return; }
     iat_hook(on);
     if (on && !menu_thread) { menu_quit = 0; menu_thread = CreateThread(NULL, 0, menu_main, NULL, 0, NULL); }
+    if (!on) for (int i = 0; i < 1000 && resolving; i++) Sleep(10);
+    /* never leave the copy behind when the plugin goes away: stand her up now (skipping the get-up clip) and wait for it */
+    if (!on && orig_update && state != S_IDLE) { force_stop = 1; want_stand = 1; for (int i = 0; i < 1500 && state != S_IDLE; i++) Sleep(10); L("unload: %s", state == S_IDLE ? "she is standing" : "copy still up after 15 s"); }
+    if (on) force_stop = 0;
     if (!on && menu_thread) { menu_quit = 1; WaitForSingleObject(menu_thread, 2000); CloseHandle(menu_thread); menu_thread = NULL; menu_open = 0; menu_open_fwd = 0; }
     if (on && !veh) veh = AddVectoredExceptionHandler(1, on_exc);
     if (!on && veh) { RemoveVectoredExceptionHandler(veh); veh = NULL; }
@@ -281,10 +404,15 @@ static void iat_hook(int on) {
     }
 }
 /* ---- on-screen pose menu: a small borderless always-on-top window drawn with GDI, never takes focus ---- */
-#define M_COUNT 4
-static const char *menu_label[M_COUNT] = { "Kneel", "Pray", "Sit cross-legged", "Sit cross-legged 2" };
-static const int menu_pose[M_COUNT] = { 0, 1, 3, 4 };
-static volatile LONG menu_open, menu_sel, menu_dirty; static HWND menu_wnd; static HANDLE menu_thread; static volatile LONG menu_quit;
+#define M_COUNT P_TEST
+#define M_VIS 8                     /* rows visible at once; the list scrolls */
+static volatile LONG menu_open, menu_sel, menu_top; static HWND menu_wnd; static HANDLE menu_thread; static volatile LONG menu_quit;
+static void menu_move(int d) {
+    LONG s2 = (menu_sel + d + M_COUNT) % M_COUNT, t = menu_top;
+    if (s2 < t) t = s2; if (s2 >= t + M_VIS) t = s2 - M_VIS + 1;
+    if (t > M_COUNT - M_VIS) t = M_COUNT - M_VIS; if (t < 0) t = 0;
+    menu_sel = s2; menu_top = t; menu_dirty = 1;
+}
 static LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); RECT r; GetClientRect(h, &r);
@@ -292,14 +420,24 @@ static LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         HFONT f = CreateFontA(30, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Arial"), of = (HFONT)SelectObject(dc, f);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(150, 150, 160)); RECT t = { 18, 10, r.right, 46 }; DrawTextA(dc, "POSE", -1, &t, DT_LEFT | DT_SINGLELINE);
-        for (int i = 0; i < M_COUNT; i++) {
-            RECT row = { 8, 52 + i * 44, r.right - 8, 52 + i * 44 + 40 };
-            if (i == menu_sel) { HBRUSH hb = CreateSolidBrush(RGB(235, 235, 235)); FillRect(dc, &row, hb); DeleteObject(hb); SetTextColor(dc, RGB(10, 10, 10)); }
-            else SetTextColor(dc, RGB(235, 235, 235));
-            row.left += 14; DrawTextA(dc, menu_label[i], -1, &row, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        int vis = M_COUNT < M_VIS ? M_COUNT : M_VIS, top = (int)menu_top; char cnt[32];
+        HFONT sf = CreateFontA(20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Arial");
+        snprintf(cnt, sizeof cnt, "%d / %d", (int)menu_sel + 1, M_COUNT); SelectObject(dc, sf);
+        RECT cr = { 18, 16, r.right - 18, 46 }; DrawTextA(dc, cnt, -1, &cr, DT_RIGHT | DT_SINGLELINE); SelectObject(dc, f);
+        for (int k = 0; k < vis; k++) {
+            int i = top + k; RECT row = { 8, 52 + k * 44, r.right - 8, 52 + k * 44 + 40 };
+            if (i == menu_sel) { HBRUSH hb = CreateSolidBrush(pose_missing[i] ? RGB(120, 120, 126) : RGB(235, 235, 235)); FillRect(dc, &row, hb); DeleteObject(hb); SetTextColor(dc, RGB(10, 10, 10)); }
+            else SetTextColor(dc, pose_missing[i] ? RGB(95, 95, 102) : RGB(235, 235, 235));
+            row.left += 14; DrawTextA(dc, pose_tab[i].name, -1, &row, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            if (pose_missing[i]) { RECT nr = row; nr.right -= 12; SelectObject(dc, sf); DrawTextA(dc, "not here", -1, &nr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE); SelectObject(dc, f); }
         }
-        SetTextColor(dc, RGB(150, 150, 160)); RECT b = { 18, 52 + M_COUNT * 44 + 6, r.right, r.bottom }; 
-        HFONT sf = CreateFontA(20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Arial"); SelectObject(dc, sf);
+        /* "more" markers: small triangles when the list continues above / below */
+        HBRUSH tb = CreateSolidBrush(RGB(150, 150, 160)); HGDIOBJ ob = SelectObject(dc, tb), op = SelectObject(dc, GetStockObject(NULL_PEN));
+        int by = 52 + vis * 44 + 6;
+        if (top > 0) { POINT u3[3] = { { r.right / 2 - 10, 50 }, { r.right / 2 + 10, 50 }, { r.right / 2, 40 } }; Polygon(dc, u3, 3); }
+        if (top + vis < M_COUNT) { POINT d3[3] = { { r.right / 2 - 10, by - 4 }, { r.right / 2 + 10, by - 4 }, { r.right / 2, by + 6 } }; Polygon(dc, d3, 3); }
+        SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(tb);
+        SetTextColor(dc, RGB(150, 150, 160)); RECT b = { 18, by + 12, r.right, r.bottom }; SelectObject(dc, sf);
         DrawTextA(dc, "D-pad: choose    A: select    B: close", -1, &b, DT_LEFT | DT_SINGLELINE);
         SelectObject(dc, of); DeleteObject(f); DeleteObject(sf); EndPaint(h, &ps); return 0;
     }
@@ -308,7 +446,7 @@ static LRESULT CALLBACK menu_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
 }
 static DWORD WINAPI menu_main(LPVOID u) {
     (void)u; WNDCLASSA wc = {0}; wc.lpfnWndProc = menu_proc; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "SitModMenu"; RegisterClassA(&wc);
-    int W = 420, H = 52 + M_COUNT * 44 + 44;
+    int W = 440, H = 52 + (M_COUNT < M_VIS ? M_COUNT : M_VIS) * 44 + 56;
     menu_wnd = CreateWindowExA(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, "SitModMenu", "sitmod", WS_POPUP, 60, 200, W, H, NULL, NULL, wc.hInstance, NULL);
     L("menu window %p", menu_wnd);
     int shown = 0;
@@ -323,7 +461,7 @@ static DWORD WINAPI menu_main(LPVOID u) {
     }
     DestroyWindow(menu_wnd); UnregisterClassA("SitModMenu", wc.hInstance); return 0;
 }
-static void request(int p, const char *why);
+static void request(int p, const char *why); static void resolve_all(void);
 __declspec(dllexport) void core_cmd(const char *s) {
     char op[16] = {0}; unsigned long long a = 0, b = 0, c = 0, d = 0, e = 0;
     sscanf(s, "%15s %llx %llx %llx %llx %llx", op, &a, &b, &c, &d, &e);
@@ -331,16 +469,24 @@ __declspec(dllexport) void core_cmd(const char *s) {
     else if (!strcmp(op, "comps")) comps(a ? a : player);
     else if (!strcmp(op, "poses")) poses();
     else if (!strcmp(op, "hook")) hook(1);
+    else if (!strcmp(op, "loaded")) loaded();
+    else if (!strcmp(op, "snap")) snap(a ? a : rq(mgr + 0x708), b ? (int)b : 2);
+    else if (!strcmp(op, "sdiff")) sdiff();
+    else if (!strcmp(op, "adopt")) { state = S_SITTING; sit_frames = 100; phase = 0; L("adopted an existing copy as sitting"); }
+    else if (!strcmp(op, "trans")) { trans_on = (int)a; L("kneel transitions = %d", trans_on); }
+    else if (!strcmp(op, "arg3")) { pose_arg3 = a; L("pose arg3 = %llx", a); }
+    else if (!strcmp(op, "wf")) { if (ok(a, 4)) { *(float *)a = (float)b / 1000.0f; L("wrote %g to %llx", (float)b / 1000.0f, a); } }
+    else if (!strcmp(op, "adump")) adump(a);
     else if (!strcmp(op, "plist")) {
         u64 reg = rq(G_REGISTRY), list = rq(reg + 0x20); unsigned n = ((*(uint32_t *)(reg + 0x28)) << 3 & 0x1fff8) / 8;
         for (unsigned i = 0; i < n; i++) { u64 p = rq(list + i * 8); L("service %u: %llx vtbl %llx +68=%02x +69=%02x", i, p, rq(p), (unsigned)(rq(p + 0x68) & 0xff), (unsigned)((rq(p + 0x68) >> 8) & 0xff)); }
     }
-    else if (!strcmp(op, "anim")) { pose_id[P_TEST] = a; pose_h[P_TEST] = 0; request(P_TEST, "cmd"); }
-    else if (!strcmp(op, "setpose")) { if (a < P_COUNT) { pose_id[a] = b; pose_h[a] = 0; L("pose %d = animation %llx", (int)a, b); } }
+    else if (!strcmp(op, "anim")) { pose_tab[P_TEST].id = a; pose_h[P_TEST] = 0; request(P_TEST, "cmd"); }
+    else if (!strcmp(op, "setpose")) { if ((int)a < P_COUNT) { pose_tab[a].id = b; pose_h[a] = 0; L("pose %d = animation %llx", (int)a, b); } }
     else if (!strcmp(op, "block")) { block_on = (int)a; L("input blocking = %d", block_on); }
-    else if (!strcmp(op, "menu")) { menu_open = (LONG)a; menu_open_fwd = (LONG)a; if (b < M_COUNT) menu_sel = (LONG)b; menu_dirty = 1; L("menu %s sel %ld", a ? "open" : "closed", menu_sel); }
+    else if (!strcmp(op, "menu")) { menu_open = (LONG)a; menu_open_fwd = (LONG)a; if ((int)b < M_COUNT) { menu_sel = (LONG)b; menu_move(0); } if (a) resolve_all(); menu_dirty = 1; L("menu %s sel %ld", a ? "open" : "closed", menu_sel); }
     else if (!strcmp(op, "mask")) { part_mask = (unsigned)a; L("participant mask = %x", part_mask); }
-    else if (!strcmp(op, "sit")) request(a < P_COUNT ? (int)a : 0, "cmd");
+    else if (!strcmp(op, "sit")) request((int)a < P_COUNT ? (int)a : 0, "cmd");
     else if (!strcmp(op, "stand")) { want_stand = 1; L("cmd: stand"); }
     else if (!strcmp(op, "state")) L("state %d start_frames %d sit_frames %d pose %d handles %llx %llx", state, start_frames, sit_frames, cur, pose_h[0], pose_h[1]);
     else if (!strcmp(op, "unhook")) hook(0);
@@ -350,23 +496,62 @@ __declspec(dllexport) void core_cmd(const char *s) {
 }
 /* ---- controller: L1 + triangle = kneel; while sitting, stick or any face button = stand ----
    Keyboard test keys: F6 = kneel, F7 = stand. */
-static XGS xget; static WORD prev_buttons; static int prev_f6, prev_f8;
+static XGS xget; static WORD prev_buttons; static int prev_f6, prev_f8, prev_ok, primed;
 #define B_LB 0x0100
 #define B_A 0x1000
 #define B_B 0x2000
 #define B_X 0x4000
 #define B_Y 0x8000
 static void request(int p, const char *why) {
-    if (state == S_STARTING || !pose_id[p]) return;
+    if (state == S_STARTING || !pose_tab[p].id) return;
     u64 reg = rq(G_REGISTRY), w = reg ? deref_handle(rq(reg + 0x18)) : 0;
-    if (!w || !rq(w + 0x14a0)) { L("%s (%s): not in the world yet", pose_name[p], why); return; }
-    if (!handle_ok(pose_h[p], pose_id[p]) && !(pose_alt[p] && handle_ok(pose_h[p], pose_alt[p]))) {
-        pose_h[p] = find_handle(pose_id[p]);
-        if (!pose_h[p] && pose_alt[p]) { pose_h[p] = find_handle(pose_alt[p]); if (pose_h[p]) L("%s is not loaded here - using its stand-in", pose_name[p]); }
-        L("%s animation %s (%llx)", pose_name[p], pose_h[p] ? "found" : "is not loaded here", pose_h[p]);
+    if (!w || !rq(w + 0x14a0)) { L("%s (%s): not in the world yet", pose_tab[p].name, why); return; }
+    if (!handle_ok(pose_h[p], pose_tab[p].id) && !(pose_tab[p].alt && handle_ok(pose_h[p], pose_tab[p].alt))) {
+        pose_h[p] = find_handle(pose_tab[p].id);
+        if (!pose_h[p] && pose_tab[p].alt) { pose_h[p] = find_handle(pose_tab[p].alt); if (pose_h[p]) L("%s is not loaded here - using its stand-in", pose_tab[p].name); }
+        L("%s animation %s (%llx)", pose_tab[p].name, pose_h[p] ? "found" : "is not loaded here", pose_h[p]);
+        pose_missing[p] = !pose_h[p]; menu_dirty = 1;
     }
-    if (pose_h[p]) { want_sit = p; L("input: %s (%s)", pose_name[p], why); }
+    if (pose_h[p] && pose_tab[p].tr && trans_on) for (int i = 0; i < 2; i++) if (!handle_ok(tr_h[i], tr_id[i])) tr_h[i] = find_handle(tr_id[i]);
+    if (pose_h[p]) { want_sit = p; want_tries = 0; L("input: %s (%s)", pose_tab[p].name, why); }
 }
+/* look up every menu entry in one pass over memory (run when the menu opens), so entries that cannot be used here are dimmed */
+static void resolve_scan(void) {
+    static unsigned char buf[1 << 16]; u64 alt_h[P_MAX] = {0}; int need = 0;
+    for (int i = 0; i < P_TEST; i++) {
+        if (handle_ok(pose_h[i], pose_tab[i].id) || (pose_tab[i].alt && handle_ok(pose_h[i], pose_tab[i].alt))) { pose_missing[i] = 0; continue; }
+        pose_h[i] = 0; need++;
+    }
+    static DWORD last; if (!need && handle_ok(tr_h[0], tr_id[0]) && handle_ok(tr_h[1], tr_id[1])) return;
+    if (last && GetTickCount() - last < 20000) return;   /* something is simply not loaded here: do not rescan on every open */
+    last = GetTickCount();
+    DWORD t0 = GetTickCount(); MEMORY_BASIC_INFORMATION m; u64 a = 0x10000; HANDLE me = GetCurrentProcess();
+    while (VirtualQuery((void *)a, &m, sizeof m) && a < 0x7ff000000000ULL) {
+        u64 b = (u64)m.BaseAddress, e = b + m.RegionSize;
+        if (m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && (m.Protect & PAGE_READWRITE) && !(m.Protect & PAGE_GUARD) && m.RegionSize < (1ULL << 31))
+            for (u64 c = b; c < e; c += sizeof buf - 0x40) {
+                SIZE_T want = (SIZE_T)((e - c) < sizeof buf ? (e - c) : sizeof buf), got = 0;
+                if (!ReadProcessMemory(me, (void *)c, buf, want, &got) || got < 24) continue;
+                for (SIZE_T o = 0; o + 24 <= got; o += 8) {
+                    u64 v = *(u64 *)(buf + o);
+                    if (v - 0x1000000000ULL > 0x30000000000ULL || !(*(u64 *)(buf + o + 16) & 0x80000000ULL)) continue;
+                    for (int i = 0; i < 2; i++) if (v == tr_id[i] && !handle_ok(tr_h[i], v) && handle_ok(c + o + 8, v)) tr_h[i] = c + o + 8;
+                    for (int i = 0; i < P_TEST; i++) {
+                        if (pose_h[i]) continue;
+                        if (v == pose_tab[i].id && handle_ok(c + o + 8, v)) { pose_h[i] = c + o + 8; need--; }
+                        else if (pose_tab[i].alt && v == pose_tab[i].alt && !alt_h[i] && handle_ok(c + o + 8, v)) alt_h[i] = c + o + 8;
+                    }
+                }
+            }
+        a = e;
+    }
+    int miss = 0;
+    for (int i = 0; i < P_TEST; i++) { if (!pose_h[i]) pose_h[i] = alt_h[i]; pose_missing[i] = !pose_h[i]; miss += pose_missing[i]; }
+    menu_dirty = 1; L("menu: %d of %d poses usable here (lookup took %lu ms)", P_TEST - miss, P_TEST, GetTickCount() - t0);
+}
+/* the lookup takes a few seconds, so it runs on its own thread: the menu stays responsive and entries dim when it finishes */
+static DWORD WINAPI resolve_main(LPVOID u) { (void)u; resolve_scan(); InterlockedExchange(&resolving, 0); return 0; }
+static void resolve_all(void) { if (InterlockedCompareExchange(&resolving, 1, 0) == 0) { HANDLE t = CreateThread(NULL, 0, resolve_main, NULL, 0, NULL); if (t) CloseHandle(t); else resolving = 0; } }
 __declspec(dllexport) void core_init(const char *dir) { strncpy(DIR, dir, MAX_PATH - 1); L("sit core ready - L1+Y opens the pose menu (d-pad, A select, B close); move or press a button to stand"); hook(1); }
 __declspec(dllexport) void core_tick(void) {
     if (!xget) { HMODULE x = LoadLibraryA("xinput1_4.dll"); if (x) xget = (XGS)GetProcAddress(x, "XInputGetState"); }
@@ -377,19 +562,24 @@ __declspec(dllexport) void core_tick(void) {
     }
     WORD pressed = btn & ~prev_buttons; prev_buttons = btn; lb_held = (btn & B_LB) != 0;
     int f6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0, f8 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+    int k_ok = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+    /* first tick after loading: take whatever is held right now as already seen, so a key or button that is down (or stuck) does not open the menu or pick a pose */
+    if (!primed) { primed = 1; prev_f6 = f6; prev_f8 = f8; prev_ok = k_ok; return; }
     if (release_wait && !(btn & 0xF000)) release_wait = 0;
     /* L1 + Y opens the menu (also while she is already down, to change pose); d-pad up/down moves, A selects, B closes */
     if (!menu_open) {
-        if (((btn & B_LB) && (pressed & B_Y)) || (f6 && !prev_f6)) { menu_open = 1; menu_open_fwd = 1; menu_dirty = 1; L("menu opened"); }
+        if (((btn & B_LB) && (pressed & B_Y)) || (f6 && !prev_f6)) { menu_open = 1; menu_open_fwd = 1; menu_move(0); L("menu opened"); resolve_all(); }
         else if (!release_wait && state != S_IDLE && ((!(btn & B_LB) && (moved || (pressed & (B_A | B_B | B_X | B_Y)))) || (f8 && !prev_f8))) want_stand = 1;
     } else {
-        static int pk[4]; int k_up = (GetAsyncKeyState(VK_UP) & 0x8000) != 0, k_dn = (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0, k_ok = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
-        if ((pressed & 0x0001) || (k_up && !pk[0])) { menu_sel = (menu_sel + M_COUNT - 1) % M_COUNT; menu_dirty = 1; }
-        if ((pressed & 0x0002) || (k_dn && !pk[1])) { menu_sel = (menu_sel + 1) % M_COUNT; menu_dirty = 1; }
-        if ((pressed & B_A) || (k_ok && !pk[2])) { request(menu_pose[menu_sel], "menu"); release_wait = 1; menu_open = 0; menu_open_fwd = 0; }
+        static int hold_up, hold_dn; int k_up = (GetAsyncKeyState(VK_UP) & 0x8000) != 0, k_dn = (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
+        int up = (btn & 0x0001) || k_up, dn = (btn & 0x0002) || k_dn;
+        /* one step per press; held for half a second it keeps scrolling (timed, so it does not depend on the tick rate) */
+        static DWORD up_t, dn_t, up_r, dn_r; DWORD nowt = GetTickCount(); (void)hold_up; (void)hold_dn;
+        if (!up) up_t = 0; else if (!up_t) { up_t = nowt; up_r = nowt + 500; menu_move(-1); } else if ((LONG)(nowt - up_r) >= 0) { up_r = nowt + 110; menu_move(-1); }
+        if (!dn) dn_t = 0; else if (!dn_t) { dn_t = nowt; dn_r = nowt + 500; menu_move(1); } else if ((LONG)(nowt - dn_r) >= 0) { dn_r = nowt + 110; menu_move(1); }
+        if ((pressed & B_A) || (k_ok && !prev_ok)) { request((int)menu_sel, "menu"); release_wait = 1; menu_open = 0; menu_open_fwd = 0; }
         else if ((pressed & B_B) || (f8 && !prev_f8)) { release_wait = 1; menu_open = 0; menu_open_fwd = 0; L("menu closed"); }
-        pk[0] = k_up; pk[1] = k_dn; pk[2] = k_ok;
     }
-    prev_f6 = f6; prev_f8 = f8;
+    prev_f6 = f6; prev_f8 = f8; prev_ok = k_ok;
 }
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { (void)h; (void)r; if (why == DLL_PROCESS_DETACH) { if (orig_update) hook(0); if (lg) { fclose(lg); lg = NULL; } } return TRUE; }

@@ -1,6 +1,6 @@
 # AC Shadows Sit Mod (Assassin's Creed Shadows, PC)
 
-Naoe can kneel, pray and sit cross-legged during normal play, with the world
+Naoe can kneel, pray, sit, lie down or strike a pose during normal play, with the world
 still moving around her: wind, water, animals, people. It is not photo mode and
 nothing is paused.
 
@@ -11,7 +11,7 @@ All three do the same thing and use the same file names, so install only one.
 | Edition | Folder | How you use it |
 |---|---|---|
 | Simple | `v1-simple/` | L1/LB + Y (triangle) kneels. One pose, one shortcut. |
-| Menu | `v2-menu/` | L1/LB + Y opens a small on-screen menu; D-pad picks, A selects, B closes. |
+| Menu | `v2-menu/` | L1/LB + Y opens a scrolling on-screen list of 36 poses; D-pad picks, A selects, B closes. |
 | Hold L1 | `v3-hold-l1/` | Hold L1/LB, then Y or a D-pad direction for each pose. No menu. |
 
 Stand up with the left stick or A/B/X/Y. Each folder has its own `README.txt`
@@ -36,8 +36,8 @@ Uninstall: delete `version.dll`, `sitcore.dll`, `sitmod.log` and any
 - **Works with one game build only:** `ACShadows.exe` of exactly 443,606,360
   bytes. On any other version it will most likely crash.
 - Use it standing still and out of combat.
-- A pose only plays if the game has that animation loaded where you are. Pray
-  and cross-legged fall back to a meditate pose when theirs is not loaded.
+- The game only keeps nearby animations loaded, so which poses are available
+  changes from place to place.
 - The cross-legged sit is an idle animation (she looks around and gestures),
   not a still pose yet.
 - The game can still crash some time after standing up. `sitmod.log` in the

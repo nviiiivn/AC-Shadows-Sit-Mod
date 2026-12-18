@@ -1,15 +1,38 @@
 AC SHADOWS SIT MOD - MENU EDITION  (Assassin's Creed Shadows, PC)
 =================================================================
-Naoe kneels, prays or sits during normal play; the world keeps running.
-Poses are picked from a small on-screen menu.
+Naoe kneels, sits, prays, lies down or strikes a pose during normal
+play; the world keeps running. Poses are picked from a scrolling
+on-screen menu (36 entries).
 
 CONTROLS (controller)
   L1/LB + Y          open the pose menu (also while she is already down)
-  D-pad up / down    move the highlight
+  D-pad up / down    move the highlight; hold to keep scrolling; wraps
   A                  select        B   close the menu
   left stick, or A/B/X/Y   stand back up
-  Menu: Kneel, Pray, Sit cross-legged, Sit cross-legged 2
 Keyboard: F6 opens the menu, arrows + Enter, F7 = close / stand.
+The menu shows 8 rows at a time. A small arrow at the top or bottom
+means there is more that way; the counter top right shows where you are.
+A greyed entry marked "not here" is a pose the game has not loaded in
+the place you are standing - try it somewhere else.
+
+POSES
+  Kneeling   Kneel / Kneel, head bowed / Meditate / Pray, kneeling /
+             Kneel upright / Kneel, hand on ground / Warm hands /
+             Deep bow on the ground
+  Sitting    Sit cross-legged (2) / hands on knees / head in hand /
+             relaxed / leaning back / knee up / reclined / to the side
+  Low        Crouch on one knee / Squat / Crouch low / Lie on back
+  Standing   Pray, standing / Hands together / Bow deeply / Head bowed /
+             Hands on hips / Arms crossed / Hand sign / Stand 3 /
+             Stand 4 / Hands behind back / Stand relaxed /
+             Fighting stance 1-4
+
+MOVING INTO A POSE
+  Kneel, Kneel head bowed, Meditate and Pray kneeling are entered with a
+  real kneel-down animation and left with a get-up animation (when the
+  game has those two clips loaded; otherwise she snaps, as before).
+  Every other pose, and changing from one pose to another while she is
+  down, is still an instant change.
 
 INSTALL
   1. Copy version.dll and sitcore.dll into the game folder,
@@ -33,11 +56,15 @@ KNOWN ISSUES
     (sha256 starts af7d1702aee6348e). Other versions will most likely
     crash. Check your exe before installing.
   - Use it standing still, out of combat.
-  - A pose only plays if the game has that animation loaded where you
-    are. "Pray" and "cross-legged" fall back to the meditate pose when
-    theirs is not loaded.
-  - The cross-legged animation is an idle where she looks around and
-    gestures; it is not a still pose yet.
+  - The game only keeps nearby animations in memory, so which poses are
+    available changes from place to place. The list was checked at the
+    hideout; elsewhere more entries may be greyed out.
+  - Many poses are idle animations borrowed from townspeople and boat
+    passengers: she breathes, looks around or gestures a little. They
+    are not frozen stills. A few sit slightly into or above the ground
+    on slopes.
+  - The kneel-down clip is a boat passenger's: she takes a step before
+    kneeling, and there is a small jump when it hands over to the pose.
   - The game may still crash some time after standing up. A fix is in,
     but it is not confirmed. sitmod.log in the game folder records it.
   - While she is down the game does not get your buttons or left stick
@@ -45,4 +72,5 @@ KNOWN ISSUES
     still work.
 
 Source is in src/ (C; zig cc -target x86_64-windows-gnu -shared -O2,
-sitcore also needs -lgdi32 -luser32).
+sitcore also needs -lgdi32 -luser32). The pose list is one table near
+the top of sitcore.c (POSE TABLE): name + animation id per line.
