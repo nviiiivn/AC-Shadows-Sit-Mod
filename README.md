@@ -1,4 +1,4 @@
-# Naoe Sit Mod (Assassin's Creed Shadows, PC)
+# AC Shadows Sit Mod (Assassin's Creed Shadows, PC)
 
 Naoe can kneel, pray and sit cross-legged during normal play, with the world
 still moving around her: wind, water, animals, people. It is not photo mode and
@@ -44,6 +44,10 @@ Uninstall: delete `version.dll`, `sitcore.dll`, `sitmod.log` and any
   game folder records what happened.
 - While she is down, your buttons and left stick do not reach the game
   (camera, Start and Back still work).
+- Adds two files and changes no game files, so it should work next to mods that
+  replace game data (.forge / .data). It cannot be used with another mod that
+  installs its own `version.dll`.
+- Only tested with Naoe. Not tested with Yasuke.
 - Made and tested on a Steam Deck and on Linux with Proton. Not tested on
   Windows.
 

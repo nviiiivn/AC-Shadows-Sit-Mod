@@ -1,5 +1,5 @@
-NAOE SIT MOD - HOLD-L1 EDITION  (Assassin's Creed Shadows, PC)
-==============================================================
+AC SHADOWS SIT MOD - HOLD-L1 EDITION  (Assassin's Creed Shadows, PC)
+====================================================================
 Naoe kneels, prays or sits during normal play; the world keeps running.
 No menu: hold L1 and press a button for each pose.
 
@@ -21,6 +21,13 @@ INSTALL
 UNINSTALL: delete version.dll, sitcore.dll, sitmod.log and
   loaded-*-sitcore.dll from the game folder.
 Use only ONE edition at a time (they share the same file names).
+
+OTHER MODS / YASUKE
+  - It adds two files and changes no game files, so it should sit fine
+    next to mods that replace game data (.forge / .data, hair, outfits).
+    It cannot be used together with another mod that also installs its
+    own version.dll.
+  - Only tested with Naoe. Not tested with Yasuke.
 
 KNOWN ISSUES
   - Built for ONE game build: ACShadows.exe of 443,606,360 bytes

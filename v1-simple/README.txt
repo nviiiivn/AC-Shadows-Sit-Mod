@@ -1,5 +1,5 @@
-NAOE SIT MOD  v1  (Assassin's Creed Shadows, PC)
-=================================================
+AC SHADOWS SIT MOD - SIMPLE EDITION  (Assassin's Creed Shadows, PC)
+===================================================================
 Naoe kneels (sits on her feet) during normal play. The world keeps running
 around her (wind, water, animals). No photo mode, no paused game.
 
@@ -17,6 +17,13 @@ INSTALL
 UNINSTALL: delete version.dll and sitcore.dll (and sitmod.log,
   loaded-*-sitcore.dll) from the game folder.
 
+OTHER MODS / YASUKE
+  - It adds two files and changes no game files, so it should sit fine
+    next to mods that replace game data (.forge / .data, hair, outfits).
+    It cannot be used together with another mod that also installs its
+    own version.dll.
+  - Only tested with Naoe. Not tested with Yasuke.
+
 KNOWN ISSUES (v1)
   - Built for ONE game build: ACShadows.exe of 443,606,360 bytes
     (sha256 starts af7d1702aee6348e). On any other version it will
@@ -26,7 +33,7 @@ KNOWN ISSUES (v1)
   - Use it when standing still and out of combat. Wait about 2 seconds
     between sitting and standing.
   - If nothing happens, sitmod.log in the game folder says why.
-  - Planned for v2: an on-screen menu with more poses (meditate, ...).
+  - Want more poses? The Menu and Hold-L1 editions have them.
 
 HOW IT WORKS
   version.dll is a small loader (passes every real version.dll call
