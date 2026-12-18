@@ -1,4 +1,7 @@
-/* sitcore - reloadable sit/pose logic for sitmod (loaded by version.dll with "load sitcore.dll", commands via "x ...").
+/* sitcore (pattern-scan build, 2026-12-18): no fixed game addresses. Everything the mod needs from the game is found at
+   start-up by byte pattern (sigscan.h). If anything is missing or ambiguous the mod logs "this game version is not supported"
+   and stays completely off: no hooks, no calls into the game.
+   sitcore - reloadable sit/pose logic for sitmod (loaded by version.dll with "load sitcore.dll", commands via "x ...").
    2026-12-16 step: find the real Naoe, her animation component, the pose service, and the pose data - all from normal play. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -27,11 +30,24 @@ static u64 deref_handle(u64 h) { if (!ok(h, 12)) return 0; int32_t f = *(int32_t
 
 typedef u64 (*f2)(u64, u64);
 typedef u64 (*f3)(u64, u64, u64);
-#define G_REGISTRY 0x14b71c318ULL
-#define FN_LOOKUP 0x146077270ULL      /* registry lookup(reg, typekey) */
-#define KEY_POSESVC 0x14ac9fac0ULL
-#define FN_GETCOMP 0x145767a40ULL     /* entity -> component of type */
-#define KEY_ANIMCOMP 0x14b5024b8ULL
+/* ---- game addresses: found by pattern at start-up (sigscan.h), never fixed numbers ---- */
+static int ss_region(u64 a, u64 *end) {
+    MEMORY_BASIC_INFORMATION m;
+    if (!VirtualQuery((void *)a, &m, sizeof m)) { *end = a + 0x1000; return 0; }
+    *end = (u64)m.BaseAddress + m.RegionSize;
+    return m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+           (m.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+static int ss_copy(void *dst, u64 a, size_t n) { SIZE_T g = 0; return ReadProcessMemory(GetCurrentProcess(), (void *)a, dst, n, &g) && g == n; }
+#define SS_COPY(dst, addr, n) ss_copy((dst), (addr), (n))
+#define ss_log L
+#include "sigscan.h"
+static GS gs; static int supported;   /* supported = 1 only when every required pattern was found once and cross-checked */
+#define G_REGISTRY (gs.reg)
+#define FN_LOOKUP (gs.lookup)         /* registry lookup(reg, typekey) */
+#define KEY_POSESVC (gs.key_posesvc)
+#define FN_GETCOMP (gs.getcomp)       /* entity -> component of type (research commands only; 0 when not found) */
+#define KEY_ANIMCOMP (gs.key_animcomp)
 
 static u64 mgr, ctrl, world, player, comp;
 static void info(void) {
@@ -39,7 +55,7 @@ static void info(void) {
     mgr = reg ? ((f2)FN_LOOKUP)(reg, KEY_POSESVC) : 0; ctrl = mgr ? mgr + 0x80 : 0;
     world = deref_handle(rq(reg + 0x18));
     player = world ? rq(world + 0x14a0) : 0;
-    comp = player ? ((f2)FN_GETCOMP)(player, KEY_ANIMCOMP) : 0;
+    comp = (player && FN_GETCOMP && KEY_ANIMCOMP) ? ((f2)FN_GETCOMP)(player, KEY_ANIMCOMP) : 0;
     L("registry %llx  pose service %llx  ctrl %llx  world %llx  player %llx (vtbl %llx)  anim comp %llx (vtbl %llx)",
       reg, mgr, ctrl, world, player, rq(player), comp, rq(comp));
     if (mgr) L("svc +2c0 %llx +2d0 %llx +598(ctrl+518) %llx +708 %llx +740 %x", rq(mgr + 0x2c0), rq(mgr + 0x2d0), rq(mgr + 0x598), rq(mgr + 0x708), (unsigned)(rq(mgr + 0x740) & 0xff));
@@ -75,7 +91,7 @@ static void comps(u64 ent) {
 /* Animations live in the engine's handle table as {asset id, object pointer, flags}; the asset id is the same on every machine.
    Find the entry for an animation and return the address of its object-pointer field (what the pose function wants).
    Reads with ReadProcessMemory so memory freed mid-search cannot crash the game. */
-#define VT_ANIM 0x148e5f6b8ULL
+#define VT_ANIM (gs.vt_anim)
 static int handle_ok(u64 h, u64 id) {
     u64 e[3]; SIZE_T g = 0, g2 = 0; u64 vt = 0;
     if (h < 0x10008 || !ReadProcessMemory(GetCurrentProcess(), (void *)(h - 8), e, 24, &g) || g != 24) return 0;
@@ -100,10 +116,11 @@ static u64 find_handle(u64 id) {
 }
 static void poses(void) {
     MEMORY_BASIC_INFORMATION m; u64 a = 0x10000; int n = 0;
+    if (!gs.vt_posedata) { L("poses: not available on this game version (pose-data table not found)"); return; }
     while (VirtualQuery((void *)a, &m, sizeof m) && a < 0x7ff000000000ULL) {
         u64 b = (u64)m.BaseAddress, e = b + m.RegionSize;
         if (m.State == MEM_COMMIT && (m.Protect & PAGE_READWRITE) && !(m.Protect & PAGE_GUARD) && m.RegionSize < (1ULL << 31))
-            for (u64 p = b; p + 0x38 <= e; p += 8) if (*(u64 *)p == 0x148e8b598ULL && (*(u64 *)(p + 8) >> 28) == 4) {
+            for (u64 p = b; p + 0x38 <= e; p += 8) if (*(u64 *)p == gs.vt_posedata && (*(u64 *)(p + 8) >> 28) == 4) {
                 u64 h = *(u64 *)(p + 0x30), o = deref_handle(h);
                 L("pose data %llx id %llx asset %llx flags70 %x", p, *(u64 *)(p + 8), rq(h - 8), o && ok(o + 0x70, 4) ? *(uint32_t *)(o + 0x70) : 0);
                 n++;
@@ -147,7 +164,7 @@ static void sn_add(u64 a, int depth) {
     if (sn_n >= SN_MAX || a < 0x10000 || (a & 7) || !ok(a, SN_SZ)) return;
     for (int i = 0; i < sn_n; i++) if (a >= sn_addr[i] && a < sn_addr[i] + SN_SZ) return;
     int me = sn_n++; sn_addr[me] = a; memcpy(sn_buf[me], (void *)a, SN_SZ);
-    if (depth > 0) for (int o = 0; o < SN_SZ; o += 8) { u64 q = *(u64 *)(sn_buf[me] + o); if (q > 0x1000000 && q < 0x7ff000000000ULL && (q < 0x140000000ULL || q > 0x150000000ULL)) sn_add(q, depth - 1); }
+    if (depth > 0) for (int o = 0; o < SN_SZ; o += 8) { u64 q = *(u64 *)(sn_buf[me] + o); if (q > 0x1000000 && q < 0x7ff000000000ULL && (q < gs.base || q >= gs.base + gs.size)) sn_add(q, depth - 1); }
 }
 static void snap(u64 root, int depth) {
     if (!sn_buf) sn_buf = VirtualAlloc(NULL, SN_MAX * SN_SZ, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -161,28 +178,41 @@ static void sdiff(void) {
     L("sdiff: %d changed floats in %g s", n, dt);
 }
 /* ---- run code inside the game's own frame update (pose service vtable slot 23), on a game thread ---- */
-#define SVC_VTBL 0x148be7610ULL
+#define SVC_VTBL (gs.svc_vtbl)
 #define SVC_UPDATE_SLOT 23
 typedef u64 (*f6)(u64, u64, u64, u64, u64, u64);
 static u64 orig_update; static volatile LONG pending; static u64 pfn, pa[4], presult; static volatile LONG done;
 /* sit state machine, advanced only on the game thread (inside the pose service update) */
-#define FN_START 0x142a31950ULL   /* pose service: start the posable copy at the player's position */
-#define FN_POSE  0x142a30320ULL   /* pose service: set pose (mgr, &posedata+0x30, 0) */
-#define FN_STOP  0x142a31c10ULL   /* pose service: stop, bring the real player back */
+#define FN_POSE (gs.fn_pose)   /* pose service: set pose (mgr, &posedata+0x30, 0); start/stop go through vtable slots 27/28 */
 enum { S_IDLE, S_STARTING, S_SITTING };
 /* photo mode tells every registered service "on" (vtable slot 27) and "off" (slot 28, in reverse), then broadcasts it.
    We do the per-service part only - the broadcast is what opens photo mode's menu. */
-static unsigned part_mask = 0x22;   /* which of the registered services to switch (bit i = service i); the pose service is always included */
+/* Which registered services get switched: the pose service and its one companion (they were list entries 5 and 1 on the build
+   this was made on). They are recognised by their function tables, not by position. "x mask <hex>" (research) overrides the
+   companion choice by position, as before (bit i = service i; the pose service is always included). */
+static unsigned part_mask = 0x22; static int mask_set;
 static void participants(int on) {
-    u64 reg = rq(G_REGISTRY), list = rq(reg + 0x20); unsigned n = ((*(uint32_t *)(reg + 0x28)) << 3 & 0x1fff8) / 8;
+    u64 reg = rq(G_REGISTRY), list = rq(reg + 0x20); unsigned n = ok(reg + 0x28, 4) ? ((*(uint32_t *)(reg + 0x28)) << 3 & 0x1fff8) / 8 : 0;
     for (unsigned k = 0; k < n; k++) {
         unsigned i = on ? k : n - 1 - k; u64 p = rq(list + i * 8), v = rq(p);
         if (!v) continue;
-        if (v != SVC_VTBL && !((part_mask >> i) & 1)) continue;
+        if (v != SVC_VTBL && !(mask_set ? (int)((part_mask >> i) & 1) : v == gs.svc1_vtbl)) continue;
         ((f6)rq(v + (on ? 27 : 28) * 8))(p, 0, 0, 0, 0, 0);
     }
 }
+/* before the first start: the service list must hold exactly one pose service and exactly one companion, companion first
+   (the order the mod was tested with). Anything else = a game build this was not made for -> refuse instead of guessing. */
+static int svc_list_ok(void) {
+    u64 reg = rq(G_REGISTRY), list = rq(reg + 0x20); unsigned n = ok(reg + 0x28, 4) ? ((*(uint32_t *)(reg + 0x28)) << 3 & 0x1fff8) / 8 : 0;
+    int pose_i = -1, comp_i = -1, pose_n = 0, comp_n = 0;
+    if (!list || n < 2 || n > 64) { L("service list: %u entries at %llx", n, list); return 0; }
+    for (unsigned i = 0; i < n; i++) { u64 v = rq(rq(list + i * 8)); if (v == SVC_VTBL) { pose_n++; pose_i = (int)i; } if (v == gs.svc1_vtbl) { comp_n++; comp_i = (int)i; } }
+    if (pose_n == 1 && comp_n == 1 && comp_i < pose_i) return 1;
+    L("service list: %u entries, pose service x%d (entry %d), companion x%d (entry %d)", n, pose_n, pose_i, comp_n, comp_i);
+    return 0;
+}
 static volatile LONG want_sit = -1, want_stand, menu_dirty; static int want_tries;   /* set by the input thread */
+static volatile LONG menu_open, menu_open_fwd;
 static int state = S_IDLE, start_frames, sit_frames, cooldown, pins;
 /* POSE TABLE - one line per menu entry: label, animation asset id, stand-in id used when the first is not in memory where she is.
    The game only keeps nearby animations loaded; an entry whose animation is not loaded is shown dimmed. The last entry is the test slot ("x anim"). */
@@ -269,7 +299,8 @@ static void sit_step(u64 m) {
     LONG w = InterlockedExchange(&want_sit, -1);
     /* start only when the previous copy is fully gone (no copy handle, no pose setup) and the cooldown is over */
     if (w >= 0 && w < P_COUNT && state == S_IDLE && pose_h[w]) {
-        if (cooldown == 0 && !rq(m + 0x708) && !deref_handle(rq(m + 0x2c0))) { cur = (int)w; pose_slot = pose_h[w]; participants(1); state = S_STARTING; start_frames = 0; L("%s: copy starting", pose_tab[cur].name); }
+        if (!mask_set && !svc_list_ok()) { supported = 0; menu_open = 0; menu_open_fwd = 0; L("THIS GAME VERSION IS NOT SUPPORTED: the photo-mode service list is different from the build this mod was made for. Not sitting; the mod is off until the game restarts."); }
+        else if (cooldown == 0 && !rq(m + 0x708) && !deref_handle(rq(m + 0x2c0))) { cur = (int)w; pose_slot = pose_h[w]; participants(1); state = S_STARTING; start_frames = 0; L("%s: copy starting", pose_tab[cur].name); }
         else if (want_tries++ < 900) InterlockedCompareExchange(&want_sit, w, -1);   /* asked right after standing up: wait for the cooldown, then sit */
     }
     if (w >= 0 && w < P_COUNT && state == S_SITTING && phase != 2 && pose_h[w]) { cur = (int)w; phase = 0; pose_slot = pose_h[w]; ((f6)FN_POSE)(m, (u64)&pose_slot, pose_arg3, 0, 0, 0); L("switched to %s", pose_tab[cur].name); }
@@ -307,9 +338,10 @@ static HANDLE menu_thread; static volatile LONG menu_quit, menu_open, menu_open_
 static PVOID veh; static volatile LONG veh_n;
 static volatile LONG guard_n;
 static LONG CALLBACK on_exc(EXCEPTION_POINTERS *e) {
-    /* The game function at 0x1404a87f0 gets called with a null object right after the copy goes away (that was the stand-up crash).
-       It faults on its first read (0x1404a880a) before doing anything, so undo its prologue and return 0 to the caller. */
-    if (e->ExceptionRecord->ExceptionCode == 0xC0000005 && e->ContextRecord->Rip == 0x1404a880aULL && e->ContextRecord->Rcx == 0) {
+    /* One game function (gs.guard_fn; 0x1404a87f0 on the build this was made on) gets called with a null object right after the
+       copy goes away (that was the stand-up crash). It faults on its first read (gs.guard_rip) before doing anything, so undo its
+       prologue and return 0 to the caller. The pattern for it IS that exact prologue, so this unwind matches whenever it was found. */
+    if (gs.guard_ok && e->ExceptionRecord->ExceptionCode == 0xC0000005 && e->ContextRecord->Rip == gs.guard_rip && e->ContextRecord->Rcx == 0) {
         CONTEXT *c = e->ContextRecord; u64 *sp = (u64 *)c->Rsp;
         memcpy(&c->Xmm6, (void *)(c->Rsp + 0x20), 16); memcpy(&c->Xmm7, (void *)(c->Rsp + 0x30), 16);
         sp = (u64 *)(c->Rsp + 0x40);
@@ -323,12 +355,13 @@ static LONG CALLBACK on_exc(EXCEPTION_POINTERS *e) {
         L("CRASH? access violation at rip %llx (%s addr %llx) rcx %llx rdx %llx r8 %llx rax %llx rsp %llx state %d",
           c->Rip, e->ExceptionRecord->ExceptionInformation[0] ? "write" : "read", e->ExceptionRecord->ExceptionInformation[1], c->Rcx, c->Rdx, c->R8, c->Rax, c->Rsp, state);
         u64 *sp = (u64 *)c->Rsp; char line[400]; int k = 0;
-        for (int i = 0; i < 64 && k < 360; i++) if (ok((u64)(sp + i), 8) && sp[i] >= 0x140001000ULL && sp[i] < 0x14c000000ULL) k += snprintf(line + k, sizeof line - k, " %llx", sp[i]);
+        for (int i = 0; i < 64 && k < 360; i++) if (ok((u64)(sp + i), 8) && sp[i] >= gs.base + 0x1000 && sp[i] < gs.base + gs.size) k += snprintf(line + k, sizeof line - k, " %llx", sp[i]);
         L("  stack code addrs:%s", line);
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 static void hook(int on) {
+    if (on && !supported) { L("hook: this game version is not supported - nothing is hooked"); return; }
     if (on && orig_update) { L("hook: already on"); return; }
     if (!on && !orig_update) { L("hook: already off"); return; }
     iat_hook(on);
@@ -462,7 +495,33 @@ static DWORD WINAPI menu_main(LPVOID u) {
     DestroyWindow(menu_wnd); UnregisterClassA("SitModMenu", wc.hInstance); return 0;
 }
 static void request(int p, const char *why); static void resolve_all(void);
+/* ---- start-up: find the game's functions and tables by pattern; decide supported / not supported ---- */
+static void show_sigs(void) {
+    for (int i = 0; i < S_COUNT; i++) L("  %-36s %s  matches %d  at %llx", ss_sigs[i].name, ss_sigs[i].required ? "required" : "optional", ss_sigs[i].count, ss_sigs[i].hit);
+    L("  registry %llx  lookup %llx  pose key %llx  pose service table %llx  companion table %llx", gs.reg, gs.lookup, gs.key_posesvc, gs.svc_vtbl, gs.svc1_vtbl);
+    L("  set-pose %llx  animation table %llx  guard %llx (fault %llx)  research: pose data %llx getcomp %llx anim key %llx", gs.fn_pose, gs.vt_anim, gs.guard_fn, gs.guard_rip, gs.vt_posedata, gs.getcomp, gs.key_animcomp);
+    L("  supported = %d%s%s", supported, gs.why[0] ? "  reason: " : "", gs.why);
+}
+static void resolve_game(void) {
+    char exe[MAX_PATH] = ""; WIN32_FILE_ATTRIBUTE_DATA fa; unsigned long long fsz = 0; DWORD t0 = GetTickCount();
+    HMODULE mod = GetModuleHandleA(NULL);
+    GetModuleFileNameA(mod, exe, sizeof exe);
+    if (GetFileAttributesExA(exe, GetFileExInfoStandard, &fa)) fsz = ((unsigned long long)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
+    supported = gs_resolve(&gs, (u64)mod);
+    if (supported) {
+        L("game functions found by pattern in %lu ms: %s", GetTickCount() - t0,
+          gs_is_reference(&gs) ? "same addresses as the game build this mod was made on" : "addresses differ from the build this mod was made on (a different game version - found by pattern, not tested by the author)");
+        if (!gs.research_ok) L("note: some research-only commands (x poses / x info / x comps) are not available on this game version");
+        L("game file: %s, %llu bytes, build stamp %08lx, loaded at %llx", exe, fsz, (unsigned long)gs.exe_stamp, gs.base);
+    } else {
+        L("THIS GAME VERSION IS NOT SUPPORTED - the sit mod stays switched off. Nothing in the game was changed or hooked.");
+        L("  reason: %s", gs.why[0] ? gs.why : "unknown");
+        L("  game file: %s, %llu bytes, build stamp %08lx, image size %llx, loaded at %llx (scan took %lu ms)", exe, fsz, (unsigned long)gs.exe_stamp, gs.size, gs.base, GetTickCount() - t0);
+        L("  (please include these lines when reporting it)");
+    }
+}
 __declspec(dllexport) void core_cmd(const char *s) {
+    if (!supported) { if (!strncmp(s, "sigs", 4)) { show_sigs(); return; } L("ignored (%s): this game version is not supported - the mod is off", s); return; }
     char op[16] = {0}; unsigned long long a = 0, b = 0, c = 0, d = 0, e = 0;
     sscanf(s, "%15s %llx %llx %llx %llx %llx", op, &a, &b, &c, &d, &e);
     if (!strcmp(op, "info")) info();
@@ -485,7 +544,8 @@ __declspec(dllexport) void core_cmd(const char *s) {
     else if (!strcmp(op, "setpose")) { if ((int)a < P_COUNT) { pose_tab[a].id = b; pose_h[a] = 0; L("pose %d = animation %llx", (int)a, b); } }
     else if (!strcmp(op, "block")) { block_on = (int)a; L("input blocking = %d", block_on); }
     else if (!strcmp(op, "menu")) { menu_open = (LONG)a; menu_open_fwd = (LONG)a; if ((int)b < M_COUNT) { menu_sel = (LONG)b; menu_move(0); } if (a) resolve_all(); menu_dirty = 1; L("menu %s sel %ld", a ? "open" : "closed", menu_sel); }
-    else if (!strcmp(op, "mask")) { part_mask = (unsigned)a; L("participant mask = %x", part_mask); }
+    else if (!strcmp(op, "mask")) { part_mask = (unsigned)a; mask_set = 1; L("participant mask = %x (by position; overrides picking the companion service by its table)", part_mask); }
+    else if (!strcmp(op, "sigs")) show_sigs();
     else if (!strcmp(op, "sit")) request((int)a < P_COUNT ? (int)a : 0, "cmd");
     else if (!strcmp(op, "stand")) { want_stand = 1; L("cmd: stand"); }
     else if (!strcmp(op, "state")) L("state %d start_frames %d sit_frames %d pose %d handles %llx %llx", state, start_frames, sit_frames, cur, pose_h[0], pose_h[1]);
@@ -552,8 +612,14 @@ static void resolve_scan(void) {
 /* the lookup takes a few seconds, so it runs on its own thread: the menu stays responsive and entries dim when it finishes */
 static DWORD WINAPI resolve_main(LPVOID u) { (void)u; resolve_scan(); InterlockedExchange(&resolving, 0); return 0; }
 static void resolve_all(void) { if (InterlockedCompareExchange(&resolving, 1, 0) == 0) { HANDLE t = CreateThread(NULL, 0, resolve_main, NULL, 0, NULL); if (t) CloseHandle(t); else resolving = 0; } }
-__declspec(dllexport) void core_init(const char *dir) { strncpy(DIR, dir, MAX_PATH - 1); L("sit core ready - L1+Y opens the pose menu (d-pad, A select, B close); move or press a button to stand"); hook(1); }
+__declspec(dllexport) void core_init(const char *dir) {
+    strncpy(DIR, dir, MAX_PATH - 1);
+    resolve_game();
+    if (!supported) return;   /* stay completely off: no hook, no menu thread, no input changes */
+    L("sit core ready - L1+Y opens the pose menu (d-pad, A select, B close); move or press a button to stand"); hook(1);
+}
 __declspec(dllexport) void core_tick(void) {
+    if (!supported) return;
     if (!xget) { HMODULE x = LoadLibraryA("xinput1_4.dll"); if (x) xget = (XGS)GetProcAddress(x, "XInputGetState"); }
     XS st = {0}; WORD btn = 0; int moved = 0;
     if (xget && xget(0, &st) == 0) {

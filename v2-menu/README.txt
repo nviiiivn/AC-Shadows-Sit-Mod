@@ -52,9 +52,13 @@ OTHER MODS / YASUKE
   - Only tested with Naoe. Not tested with Yasuke.
 
 KNOWN ISSUES
-  - Built for ONE game build: ACShadows.exe of 443,606,360 bytes
-    (sha256 starts af7d1702aee6348e). Other versions will most likely
-    crash. Check your exe before installing.
+  - Game versions: the mod finds what it needs inside the game by
+    searching for it when the game starts, so it is not tied to one
+    exact ACShadows.exe. If a game update changed those parts, the mod
+    writes "THIS GAME VERSION IS NOT SUPPORTED" into sitmod.log and
+    switches itself off (the game runs normally, the menu just does
+    not open). Made and tested on the ACShadows.exe of 443,606,360
+    bytes; other versions are untested.
   - Use it standing still, out of combat.
   - The game only keeps nearby animations in memory, so which poses are
     available changes from place to place. The list was checked at the
@@ -72,5 +76,5 @@ KNOWN ISSUES
     still work.
 
 Source is in src/ (C; zig cc -target x86_64-windows-gnu -shared -O2,
-sitcore also needs -lgdi32 -luser32). The pose list is one table near
+sitcore also needs sigscan.h next to it and -lgdi32 -luser32). The pose list is one table near
 the top of sitcore.c (POSE TABLE): name + animation id per line.
