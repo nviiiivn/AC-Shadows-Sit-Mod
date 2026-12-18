@@ -1,0 +1,37 @@
+NAOE SIT MOD  v1  (Assassin's Creed Shadows, PC)
+=================================================
+Naoe kneels (sits on her feet) during normal play. The world keeps running
+around her (wind, water, animals). No photo mode, no paused game.
+
+CONTROLS (controller)
+  L1/LB + Y (triangle)   kneel, sitting on her feet
+  left stick, or A/B/X/Y stand back up
+Keyboard: F6 = kneel, F7 = stand.
+
+INSTALL
+  1. Copy version.dll and sitcore.dll into the game folder,
+     next to ACShadows.exe.
+  2. Windows: that's all.
+     Linux / Steam Deck (Proton): also add this to the game's launch
+     options:   WINEDLLOVERRIDES="version=n,b" %command%
+UNINSTALL: delete version.dll and sitcore.dll (and sitmod.log,
+  loaded-*-sitcore.dll) from the game folder.
+
+KNOWN ISSUES (v1)
+  - Built for ONE game build: ACShadows.exe of 443,606,360 bytes
+    (sha256 starts af7d1702aee6348e). On any other version it will
+    most likely crash. Check your exe before installing.
+  - Your buttons still reach the game while she kneels (the real Naoe
+    is only hidden), so stand up before doing anything else.
+  - Use it when standing still and out of combat. Wait about 2 seconds
+    between sitting and standing.
+  - If nothing happens, sitmod.log in the game folder says why.
+  - Planned for v2: an on-screen menu with more poses (meditate, ...).
+
+HOW IT WORKS
+  version.dll is a small loader (passes every real version.dll call
+  through). sitcore.dll runs inside the game's own update: it starts
+  the posable copy of Naoe that photo mode uses, WITHOUT the photo-mode
+  service that pauses the world, and plays one of the game's own
+  animations on it (found by asset id). Source is in src/ (C, built
+  with: zig cc -target x86_64-windows-gnu -shared -O2).
