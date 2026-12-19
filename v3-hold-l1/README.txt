@@ -30,9 +30,13 @@ OTHER MODS / YASUKE
   - Only tested with Naoe. Not tested with Yasuke.
 
 KNOWN ISSUES
-  - Built for ONE game build: ACShadows.exe of 443,606,360 bytes
-    (sha256 starts af7d1702aee6348e). Other versions will most likely
-    crash. Check your exe before installing.
+  - Game versions: the mod finds what it needs inside the game by
+    searching for it when the game starts, so it is not tied to one
+    exact ACShadows.exe. If a game update changed those parts, the mod
+    writes "THIS GAME VERSION IS NOT SUPPORTED" into sitmod.log and
+    switches itself off (the game runs normally, the mod just does
+    nothing). Made and tested on the ACShadows.exe of 443,606,360
+    bytes; other versions are untested.
   - Use it standing still, out of combat.
   - A pose only plays if the game has that animation loaded where you
     are. "Pray" and "cross-legged" fall back to the meditate pose when
@@ -45,4 +49,5 @@ KNOWN ISSUES
     (so the hidden real Naoe cannot roll away). Camera, Start and Back
     still work.
 
-Source is in src/ (C; zig cc -target x86_64-windows-gnu -shared -O2).
+Source is in src/ (C; zig cc -target x86_64-windows-gnu -shared -O2;
+  sitcore.c needs sigscan.h next to it).

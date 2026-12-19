@@ -25,9 +25,13 @@ OTHER MODS / YASUKE
   - Only tested with Naoe. Not tested with Yasuke.
 
 KNOWN ISSUES (v1)
-  - Built for ONE game build: ACShadows.exe of 443,606,360 bytes
-    (sha256 starts af7d1702aee6348e). On any other version it will
-    most likely crash. Check your exe before installing.
+  - Game versions: the mod finds what it needs inside the game by
+    searching for it when the game starts, so it is not tied to one
+    exact ACShadows.exe. If a game update changed those parts, the mod
+    writes "THIS GAME VERSION IS NOT SUPPORTED" into sitmod.log and
+    switches itself off (the game runs normally, the mod just does
+    nothing). Made and tested on the ACShadows.exe of 443,606,360
+    bytes; other versions are untested.
   - Your buttons still reach the game while she kneels (the real Naoe
     is only hidden), so stand up before doing anything else.
   - Use it when standing still and out of combat. Wait about 2 seconds
@@ -41,4 +45,5 @@ HOW IT WORKS
   the posable copy of Naoe that photo mode uses, WITHOUT the photo-mode
   service that pauses the world, and plays one of the game's own
   animations on it (found by asset id). Source is in src/ (C, built
-  with: zig cc -target x86_64-windows-gnu -shared -O2).
+  with: zig cc -target x86_64-windows-gnu -shared -O2;
+  sitcore.c needs sigscan.h next to it).

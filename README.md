@@ -36,12 +36,12 @@ loaded-*-sitcore.dll from the game folder.
 
 ## Read this before installing
 
-- **Game version:** the Menu edition looks for what it needs inside the game when
-  it starts, so it is not tied to one exact game version. If a game update
-  changes too much, it switches itself off, the game runs normally, and
-  sitmod.log says THIS GAME VERSION IS NOT SUPPORTED. Made and tested on one
+- **Game version:** all three editions look for what they need inside the game
+  when it starts, so they are not tied to one exact game version. If a game
+  update changes too much, the mod switches itself off, the game runs normally,
+  and sitmod.log says THIS GAME VERSION IS NOT SUPPORTED. Made and tested on one
   game version only (ACShadows.exe of 443,606,360 bytes); other versions are
-  untested. The Simple and Hold L1 editions still need exactly that version.
+  untested.
 - Use it standing still and out of combat.
 - The game only keeps nearby animations loaded, so which poses are available
   changes from place to place.

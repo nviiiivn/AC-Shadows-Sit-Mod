@@ -3,3 +3,5 @@ NEXUS-PAGE.txt
 NEXUS-DESCRIPTION.txt
 *.bak*
 images-candidates/
+nexus_upload.py
+nexus-description-before-*.json
